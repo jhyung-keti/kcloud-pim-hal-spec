@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | **Version  <br>** | **Date  <br>** | **Changes** |
 | v0<br> | 2026.10.15 | Initial Release |
-| <br> | <br> | <br> |
+| v1<br> | 2026.12.09 | Added type definitions, device kind, maximum number of resident weights, element-range copy, HOST/DEVICE/MODEL origin of CounterSample values, GEMV/GEMM data movement and arithmetic intensity |
 
 본 부록은 본문 1~5장의 실행 규칙을 API 원형과 자료형으로 정리하고, 요청을 구성하는 방법과 결과의 사용 시점을 예시로 설명한다. API 표기는 언어 독립적인 호출 규약이며, 자원의 소속·실행 순서·오류 처리는 본문과 같은 규칙을 적용한다.
 
@@ -41,6 +41,10 @@ API 표기의 `→` 뒤에는 정상 반환값의 자료형을 적으며, `void`
 | `Scalar` | `{dtype: DLDataType, value: 스칼라 값}`. 값은 지정 자료형의 표현 범위 안에 해당 |
 | `ExternalTensor` | DLPack 1.0 이상의 `DLManagedTensorVersioned`에서 취득한 텐서 정보와 수명 관리 정보를 유지하는 외부 텐서 값 |
 | `HALError` | `{code: 오류 코드, detail: string}`. detail에는 실패한 API·원인과 확인 가능한 디바이스·작업 식별자를 포함 |
+| `DeviceRef` | `HALDevice` 또는 `DLDevice`. 전송 경로 조회와 전송 통계에서 호스트 메모리를 포함한 디바이스를 지정 |
+| `CopyOperand` | `DevBuffer` 또는 `ExternalTensor`. 한 복사에는 DevBuffer가 적어도 하나 포함 |
+| `DevAddress` | 디바이스 커널에 전달해 다른 디바이스의 버퍼를 지정하는 주소. 값의 형식은 언어 바인딩에서 정의 |
+| `PeerRmaInfo` | `{rank: uint32, ranks: uint32, bases: DevAddress[]}`. 이 디바이스의 순번, RMA에 참여하는 디바이스 수, 디바이스별 주소 변환 기준 |
 
 런타임의 언어 바인딩은 DLPack 텐서를 ExternalTensor로 받아 수명을 관리하고, HAL은 버전·디바이스·자료형·형상과 메모리 접근 조건을 검사한다. 
 
@@ -101,8 +105,8 @@ HAL은 작업이 종료될 때까지 원래 저장 영역과 관리 정보를 �
 | 반환 자료형 | 필드  |
 | --- | --- |
 | `VersionInfo` | `api`, `hal`. 각각 `{major: uint32, minor: uint32}` |
-| `DeviceInfo` <br>(본문 2.1절) | `identifier`, `attachment`, `issuer`, `mem_layout_spec`, `dev_shmem`, `arbitrate_level`, `semaphore_max_value` |
-| `CapacityInfo` | `available_bytes: map<MemoryKind, uint64>`, `resident_weights: DevBuffer[]` |
+| `DeviceInfo` <br>(본문 2.1절) | `identifier`, `device_kind`, `attachment`, `issuer`, `mem_layout_spec`, `dev_shmem`, `arbitrate_level`, `semaphore_max_value` |
+| `CapacityInfo` | `available_bytes: map<MemoryKind, uint64>`, `resident_weights: DevBuffer[]`, `max_resident_weights: uint32 또는 null`. 상주 가중치의 수를 제한하지 않으면 null |
 | `OperationInfo` | 연산 이름, 피연산자 이름, 매개변수 정의·기본값·허용값 집합, 지원 자료형 조합과 크기·배치·접근·작업 공간·수치 처리 조건 |
 
 DeviceInfo는 다음 필드로 디바이스의 연결 구성과 메모리 제약을 제공한다.
@@ -112,8 +116,9 @@ available\_bytes는 DEVICE·PIM 등 디바이스가 지원하는 메모리 종�
 | 필드  | 반환 정보 |
 | --- | --- |
 | `identifier` | `device_id: DeviceId`, `name: string`, `vendor: string`, `driver_version: string?`, `firmware_version: string?` |
-| `attachment` | DIMM/GPU\_PACKAGE/PCIE\_CARD/OTHER |
-| `issuer` | HOST\_CPU/XPU/PIM\_CORE/CARD\_CONTROLLER |
+| `device_kind` | PIM/GPU/CPU/OTHER |
+| `attachment` | DIMM/GPU\_PACKAGE/PCIE\_CARD/OTHER. PIM이 아니면 null |
+| `issuer` | HOST\_CPU/XPU/PIM\_CORE/CARD\_CONTROLLER. PIM이 아니면 null |
 | `mem_layout_spec` | 지원 메모리 종류·배치 식별자·정렬 단위와 타일·뱅크 조건 |
 | `dev_shmem` | 같은 HALContext에서 물리 메모리 영역을 공유하는 DeviceId 목록 |
 | `arbitrate_level` | DEVICE/RANK/CHANNEL/BANK/NONE |
@@ -212,7 +217,7 @@ RMA를 지원하지 않는 디바이스에는 UNSUPPORTED\_CAPABILITY, 주소 �
 
 ## A.4 데이터 전송
 
-데이터를 사용하는 디바이스에서 원본 저장 영역에 직접 접근할 수 없거나 연산 배치가 다르면 런타임은 복사 경로를 선택한다. 전송 경로 조회의 DeviceRef에는 HALDevice 또는 DLDevice를 지정하며, 복사 인자인 CopyOperand에는 DevBuffer 또는 ExternalTensor를 전달한다. 한 복사에는 DevBuffer가 적어도 하나 포함된다.
+데이터를 사용하는 디바이스에서 원본 저장 영역에 직접 접근할 수 없거나 연산 배치가 다르면 런타임은 복사 경로를 선택한다. 전송 경로 조회의 DeviceRef에는 HALDevice 또는 DLDevice를 지정하며, 복사 인자인 CopyOperand에는 DevBuffer 또는 ExternalTensor를 전달한다. 한 복사에는 DevBuffer가 적어도 하나 포함된다. DevBuffer 인자에는 복사할 원소 범위(첫 원소의 위치와 원소 수)를 함께 지정할 수 있고, 지정하지 않으면 버퍼 전체를 복사한다.
 
 | API 원형 | 인자와 정상 반환값 |
 | --- | --- |
@@ -236,7 +241,7 @@ PathInfo는 다음 공통 필드로 경로의 지원 범위를 제공한다. pat
 
 복사에 참여하는 HAL 자원은 동일 HALContext에 소속되며, 커맨드 큐의 디바이스는 위 표의 기준을 충족해야 한다. 소속 조건을 어기면 INVALID\_DEVICE, 형상·자료형이 다르거나 읽기·쓰기 권한이 부족하면 INVALID\_ARGUMENT를 반환한다. 경로나 배치 변환을 지원하지 않으면 UNSUPPORTED\_CAPABILITY로 거절한다.
 
-경로 조회는 디바이스 조합의 후보를 제공하고, enqueue\_copy는 실제 버퍼의 권한·배치·저장 영역을 검사하며, 원본과 목적지로 접근하는 메모리 범위가 겹치는 복사는 허용하지 않으며, `INVALID_ARGUMENT`를 반환한다.
+경로 조회는 디바이스 조합의 후보를 제공하고, enqueue\_copy는 실제 버퍼의 권한·배치·저장 영역을 검사한다. 원본과 목적지로 접근하는 메모리 범위가 겹치는 복사는 허용하지 않으며 `INVALID_ARGUMENT`를 반환한다.
 
 복사가 완료되면 필요한 배치 변환·호스트 경유·캐시 처리와 최종 목적지 기록이 끝나고, 목적지에는 복사한 원본과 같은 논리 인덱스의 값이 저장된다.
 
@@ -307,6 +312,21 @@ alpha·beta는 연산이 허용하는 자료형의 스칼라 계수이며, 생�
 
 위 표는 공통 요청 형식이며 디바이스별 제공 여부는 operations로 확인한다. 추가 BLAS 계열 연산은 이름·피연산자·매개변수와 수치 조건을 같은 방식으로 공개하며, 계산 정의와 자료형별 조건은 본문 3.1절을 따른다.
 
+### GEMV·GEMM의 데이터 이동량과 arithmetic intensity
+
+가중치 op(A)를 PIM 메모리에 상주시킨 GEMM의 메모리 접근량은 형상(M, K, N)과 원소 크기 s 바이트로 정해진다. GEMV는 N = 1인 경우이다. 아래 표의 PIM 값은 op(B)의 열을 하나씩 실행해 열마다 가중치 전체를 뱅크에서 읽는 디바이스의 값이고 xPU 값은 가중치를 한 번만 읽는 경우의 값이다.
+
+| 접근 | 바이트 | 열 수 N과의 관계 |
+| --- | --- | --- |
+| PIM 뱅크의 가중치 읽기 | N·s·MK | N에 비례 |
+| xPU의 가중치 읽기 | s·MK | N과 무관 |
+| 디바이스 사이의 입력·출력 이동 | s·(KN + MN) | N에 비례 |
+| 부분합 회수(출력마다 부분합 L개를 남기는 디바이스) | L·s·MN | N에 비례 |
+
+arithmetic intensity는 접근한 메모리 바이트당 연산량이며 PIM에서는 뱅크에서 읽는 바이트를 센다. 연산량은 어느 쪽에서 실행해도 2MKN FLOP이므로 두 값의 차이는 가중치 읽기에서 나온다. PIM 뱅크는 가중치 읽기만으로 N·s·MK 바이트를 접근하므로 arithmetic intensity가 2MKN / (N·s·MK) = 2/s FLOP/B를 넘지 않는다. 이 상한은 N과 무관하다. xPU는 가중치를 한 번 읽어 N개 열에 모두 쓰므로 2MKN / (s·(MK + KN + MN)) FLOP/B까지 오르고 이 값은 N과 함께 커진다.
+
+예를 들어 4096×4096 FP16 가중치(s = 2)에서 PIM 뱅크의 arithmetic intensity는 N과 무관하게 1 FLOP/B 이하이다. xPU는 N = 1에서 1.00 FLOP/B(= 33,554,432 / 33,570,816)까지, N = 32에서 31.5 FLOP/B(= 1,073,741,824 / 34,078,720)까지 오른다. 같은 형상의 GEMV가 디바이스 사이로 옮기는 데이터는 입력과 출력 16,384 B(= 2·4096 + 2·4096)이다. 같은 GEMV를 xPU에서 실행하려면 가중치 33,554,432 B(= 2·4096·4096)를 xPU 메모리로 옮기거나 그곳에 따로 두어야 한다.
+
 <br>
 
 ## A.6 완료 기록·조회·대기
@@ -322,7 +342,7 @@ alpha·beta는 연산이 허용하는 자료형의 스칼라 계수이며, 생�
 | `queue_wait(q: CmdQueue, s: Semaphore, value: uint64) → CommandId` | 목표값 도달·메모리 동기화 뒤 q의 후속 작업 실행 허용 |
 | `destroy_semaphore(s: Semaphore) → void` | 사용이 종료된 세마포어 해제 |
 
-### <br>
+<br>
 
 ### 완료값의 기록과 상한
 
@@ -493,11 +513,11 @@ NativeToken은 `kind: string`, `version: string`과 외부 API에 전달할 `val
 | `TimingInfo` | 작업 식별자, 시작·종료 시각 또는 소요 시간, HOST/DEVICE/MODEL 출처, 단위·시계 식별자·해상도·주파수·유효 비트·값의 순환 처리 규칙 |
 | `ProfilingInfo` | 지원 지표 목록, 각 지표의 자료형·단위·측정 범위, 직렬화·재실행·독점 사용 조건 |
 | `Profile` | 대상 디바이스와 지표별 측정값·자료형·단위·측정 범위 |
-| `CounterSample` | 카운터 key, 값·자료형·단위·측정 범위·유효 비트·순환 처리 규칙 |
+| `CounterSample` | 카운터 key, HOST/DEVICE/MODEL 출처, 값·자료형·단위·측정 범위·유효 비트·순환 처리 규칙 |
 
 지표는 측정값과 함께 공개된 자료형·단위·측정 범위를 반환한다. 정수 카운터는 정밀도를 유지하는 자료형으로 전달하며, uint64 값을 float64로 바꾸어 유효 비트를 잃는 변환은 허용하지 않는다.
 
-TimingInfo의 출처 HOST는 호스트 계측, DEVICE는 디바이스 계측, MODEL은 시뮬레이션 모델의 계산값을 나타낸다. 대기·전송·후처리 중 어떤 구간을 포함했는지 측정 범위에 기록하고, 서로 다른 시계의 시각은 변환 정보가 있는 경우에 비교한다. 지원 카운터의 key·자료형·단위·범위는 백엔드의 카운터 명세로 공개한다.
+TimingInfo의 출처 HOST는 호스트 계측, DEVICE는 디바이스 계측, MODEL은 시뮬레이션 모델의 계산값을 나타낸다. 대기·전송·후처리 중 어떤 구간을 포함했는지 측정 범위에 기록하고, 서로 다른 시계의 시각은 변환 정보가 있는 경우에 비교한다. 변환 정보는 실행 중 다시 측정해 갱신하며, 한 번 정한 시계 차이를 실행 끝까지 쓰지 않는다. 지원 카운터의 key·자료형·단위·범위는 백엔드의 카운터 명세로 공개한다. CounterSample의 출처는 TimingInfo의 출처와 같은 뜻이며, 시뮬레이션 모델이 계산한 카운터 값은 MODEL로 반환한다.
 
 timing에 미완료 작업을 지정하면 INVALID\_STATE, 해당 커맨드 큐에 속하지 않는 식별자를 지정하면 INVALID\_ARGUMENT를 반환한다. 실행에 실패한 작업은 해당 실행 오류를 반환하며, 지원하지 않는 지표·카운터·계측 기능에는 UNSUPPORTED\_CAPABILITY를 반환한다.
 
@@ -626,7 +646,7 @@ wait(s_x, 2)
 
 런타임은 위 실행 순서의 지원 여부를 확인한 뒤, 데이터 이동·배치 변환·대기·연산·후처리 비용과 가중치 재사용 효과를 비교해 PIM 오프로딩 여부를 결정한다. HAL은 지원 조건과 관측 정보를 제공하며 실행 대상을 자동 변경하지 않는다.
 
-## <br>
+<br>
 
 ## A.12 참고문헌
 
@@ -636,11 +656,12 @@ API 이름·자료구조·지원 기능·기본 커맨드 큐 모드·오류 코
 | --- | --- | --- |
 | \[1\] | NVIDIA. _CUDA Programming Guide_, [Asynchronous Execution](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/asynchronous-execution.html), [Advanced CUDA APIs and Features](https://docs.nvidia.com/cuda/cuda-programming-guide/03-advanced/advanced-host-programming.html). | 비동기 작업 제출, 스트림·이벤트 의존성, 동시 실행과 계측. 본문 3.2·3.3·5.3절, A.5·A.6·A.10절 |
 | \[2\] | oneAPI. _Level Zero Specification_, [Core Programming Guide](https://oneapi-src.github.io/level-zero-spec/level-zero/latest/core/PROG.html). | 커맨드 큐·커맨드 리스트·동기화와 실행 순서 모델. 본문 3.2·3.4절, A.5·A.7절 |
-| \[3\] | Khronos Group. [_SYCL 2020 Specification_](https://registry.khronos.org/SYCL/specs/sycl-2020/html/sycl-2020.html), §§4.6.5–4.6.6 및 §4.13. | 본 out-of-order 큐와 선택 속성인 in-order 큐, 이벤트 의존성과 비동기 오류 처리. 본문 3.2·3.3·5.2절, A.5·A.6절 |
+| \[3\] | Khronos Group. [_SYCL 2020 Specification_](https://registry.khronos.org/SYCL/specs/sycl-2020/html/sycl-2020.html), §§4.6.5–4.6.6 및 §4.13. | 기본 out-of-order 큐와 선택 속성인 in-order 큐, 이벤트 의존성과 비동기 오류 처리. 본문 3.2·3.3·5.2절, A.5·A.6절 |
 | \[4\] | IREE Project. [_CUDA HAL Driver_](https://iree.dev/developers/design-docs/cuda-hal-driver/), [HAL semaphore 인터페이스](https://github.com/iree-org/iree/blob/main/runtime/src/iree/hal/semaphore.h). | 공통 HAL과 백엔드의 역할, 증가하는 완료값, 호스트 보조 대기, 세마포어 실패 상태와 외부 완료점 연동. 본문 1.1·3.3·3.5·5.2절, A.6·A.9절 |
 | \[5\] | DLPack Project. [_C API_](https://dmlc.github.io/dlpack/latest/c_api.html), [_Python Specification_](https://dmlc.github.io/dlpack/latest/python_spec.html). | 디바이스·자료형·형상·strides·byte\_offset, 버전 관리형 텐서, 읽기 전용 표시와 메모리 수명. 본문 2.2·2.3절, A.1·A.3·A.4절 |
 | \[6\] | Triton Project. [_Vector Addition_](https://triton-lang.org/main/getting-started/tutorials/01-vector-add.html), [program\_id](https://triton-lang.org/main/python-api/generated/triton.language.program_id.html), [compiler.py](https://github.com/triton-lang/triton/blob/main/python/triton/compiler/compiler.py). | grid와 작업 번호, 컴파일 시 고정값, IR 입력과 컴파일 메타데이터의 구성 사례. 본문 4.1·4.2절, A.8·A.11.3절 |
 | \[7\] | Netlib. [_BLAS: Basic Linear Algebra Subprograms_](https://www.netlib.org/blas/), [DGEMV](https://www.netlib.org/blas/dgemv.f), [DGEMM](https://www.netlib.org/blas/dgemm.f). | GEMV·GEMM·AXPY·DOT의 계산 정의와 계수·전치 조건. 본문 3.1절, A.5절 |
 | \[8\] | Kim, Jin Hyun, et al. "Aquabolt-XL: Samsung HBM2-PIM with in-memory processing for ML accelerators and beyond." _2021 IEEE Hot Chips 33 Symposium (HCS)_, [발표 자료](https://www.hc33.hotchips.org/assets/program/conference/day1/20210813_HC33_Aquabolt-XL_PIM_Jin_Kim_slide.pdf). | DRAM 커맨드에 의한 PIM 명령 실행(p.8·p.9), 두 뱅크가 공유하는 PIM 실행 유닛(p.9), 레지스터·뱅크 사이의 데이터 이동(p.10), PIM 동작 모드와 모드 전환, PIM용 예약 메모리 공간에 매핑된 레지스터(p.11), PIM 소프트웨어 스택(p.12). 본문 1.1·2.1·2.2·3.3·3.5·5.2·5.4절, A.2·A.3·A.6절 |
+| \[9\] | Kim, Jin Hyun, et al. "Samsung PIM/PNM for Transformer Based AI: Energy Efficiency on PIM/PNM Cluster." _2023 IEEE Hot Chips 35 Symposium (HCS)_, [발표 자료](https://www.hc2023.hotchips.org/assets/program/conference/day1/PIM/23_HC35_PIM_PNM_Samsung_final.pdf). | PIM 소프트웨어 스택(p.16), PIM-SYCL의 큐 제출과 PIM handler(p.17), OneMCC(p.18). 본문 1.1·3.5.1절 |
 
 <br>
