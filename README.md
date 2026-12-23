@@ -17,4 +17,4 @@ Jae Hyung Ko, System Semiconductor Research Center, KETI
 ## License
 
 Copyright 2026 Korea Electronics Technology Institute (KETI).
-Licensed under the [Creative Commons Attribution 4.0 International License](LICENSE).
+Licensed under the [Apache License, Version 2.0](LICENSE).
